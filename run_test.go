@@ -4,9 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io/fs"
 	"log/slog"
 	"net"
 	"net/netip"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -54,6 +57,54 @@ func TestRunReportsAddressInUse(t *testing.T) {
 	cfg := config{listen: listener.Addr().String(), upstream: netip.MustParseAddrPort("127.0.0.1:1")}
 	if err := run(t.Context(), cfg, slog.New(slog.DiscardHandler)); err == nil {
 		t.Error("run() error = nil, want an error for the address in use")
+	}
+}
+
+func TestRunAnswersFromHostsFile(t *testing.T) {
+	hosts := filepath.Join(t.TempDir(), "hosts")
+	if err := os.WriteFile(hosts, []byte("192.168.1.10 nas\n"), 0o600); err != nil {
+		t.Fatalf("write hosts file: %v", err)
+	}
+	addr, shutdown := startRun(t, config{listen: "127.0.0.1:0", upstream: netip.MustParseAddrPort("127.0.0.1:1"), hosts: hosts})
+
+	conn := dial(t, "tcp", addr)
+	const question = "\x03nas\x00\x00\x01\x00\x01"
+	if err := dnsmsg.WriteMessage(conn, []byte("\x00\x01\x01\x00\x00\x01\x00\x00\x00\x00\x00\x00"+question)); err != nil {
+		t.Fatalf("send: %v", err)
+	}
+	want := "\x00\x01\x81\x80\x00\x01\x00\x01\x00\x00\x00\x00" + question +
+		"\xc0\x0c\x00\x01\x00\x01\x00\x00\x00\x3c\x00\x04\xc0\xa8\x01\x0a"
+	if got, err := dnsmsg.ReadMessage(conn); err != nil || string(got) != want {
+		t.Errorf("reply = %x, %v, want %x", got, err, want)
+	}
+
+	if err := shutdown(); err != nil {
+		t.Errorf("run() error = %v, want nil", err)
+	}
+}
+
+func TestRunReportsUnreadableHostsFile(t *testing.T) {
+	cfg := config{
+		listen:   "127.0.0.1:0",
+		upstream: netip.MustParseAddrPort("127.0.0.1:1"),
+		hosts:    filepath.Join(t.TempDir(), "missing"),
+	}
+	if err := run(t.Context(), cfg, slog.New(slog.DiscardHandler)); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("run() error = %v, want %v", err, fs.ErrNotExist)
+	}
+}
+
+func TestRunReportsInvalidHostsFile(t *testing.T) {
+	hosts := filepath.Join(t.TempDir(), "hosts")
+	if err := os.WriteFile(hosts, []byte("nas 192.168.1.10\n"), 0o600); err != nil {
+		t.Fatalf("write hosts file: %v", err)
+	}
+	// A canceled context stops run at once if it serves by mistake.
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	cfg := config{listen: "127.0.0.1:0", upstream: netip.MustParseAddrPort("127.0.0.1:1"), hosts: hosts}
+	if err := run(ctx, cfg, slog.New(slog.DiscardHandler)); err == nil {
+		t.Error("run() error = nil, want an error for the invalid line")
 	}
 }
 

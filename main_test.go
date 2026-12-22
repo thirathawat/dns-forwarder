@@ -19,8 +19,8 @@ func TestParseConfig(t *testing.T) {
 			want: config{listen: "127.0.0.1:1053", upstream: netip.MustParseAddrPort("192.0.2.1:53")},
 		},
 		"all settings": {
-			args: []string{"-listen", "[::1]:5300", "-upstream", "[2001:db8::1]:53"},
-			want: config{listen: "[::1]:5300", upstream: netip.MustParseAddrPort("[2001:db8::1]:53")},
+			args: []string{"-listen", "[::1]:5300", "-upstream", "[2001:db8::1]:53", "-hosts", "home.hosts"},
+			want: config{listen: "[::1]:5300", upstream: netip.MustParseAddrPort("[2001:db8::1]:53"), hosts: "home.hosts"},
 		},
 	}
 	for name, tt := range tests {

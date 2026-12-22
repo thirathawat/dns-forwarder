@@ -47,6 +47,7 @@ type Header struct {
 	ID            uint16
 	flags         uint16
 	questionCount uint16
+	answerCount   uint16
 }
 
 // ParseHeader reads the header of msg.
@@ -58,6 +59,7 @@ func ParseHeader(msg []byte) (Header, error) {
 		ID:            binary.BigEndian.Uint16(msg),
 		flags:         binary.BigEndian.Uint16(msg[2:]),
 		questionCount: binary.BigEndian.Uint16(msg[4:]),
+		answerCount:   binary.BigEndian.Uint16(msg[6:]),
 	}, nil
 }
 
@@ -92,5 +94,6 @@ func (h Header) encode() []byte {
 	binary.BigEndian.PutUint16(msg, h.ID)
 	binary.BigEndian.PutUint16(msg[2:], h.flags)
 	binary.BigEndian.PutUint16(msg[4:], h.questionCount)
+	binary.BigEndian.PutUint16(msg[6:], h.answerCount)
 	return msg
 }

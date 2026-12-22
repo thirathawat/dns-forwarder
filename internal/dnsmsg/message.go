@@ -5,17 +5,12 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"net/netip"
+	"time"
 )
 
-// Size limits from section 2.3.4. A name's size includes its length bytes and final zero.
-const (
-	maxLabelSize = 63
-	maxNameSize  = 255
-)
-
-// Name is a domain name in uncompressed wire format with ASCII letters in lower case.
-// Names that DNS treats as equal are equal with ==.
-type Name string
+// pointerFlag marks a 2-byte pointer to an earlier name in the message, defined in section 4.1.4.
+const pointerFlag = 0xc000
 
 // Type is the type of a resource record.
 type Type uint16
@@ -27,6 +22,14 @@ const (
 	TypeIXFR Type = 251
 	TypeAXFR Type = 252
 )
+
+// AddressType returns the type of record that holds addr.
+func AddressType(addr netip.Addr) Type {
+	if addr.Is4() {
+		return TypeA
+	}
+	return TypeAAAA
+}
 
 // Class is the class of a resource record.
 type Class uint16
@@ -74,10 +77,32 @@ func ParseMessage(msg []byte) (Message, error) {
 
 // Reply returns a message that answers m with rcode and no records.
 func (m Message) Reply(rcode RCode) []byte {
-	header := m.Header.reply(rcode)
-	header.questionCount = 1
-	// Copying the original question echoes its letter case, which some clients check.
-	return append(header.encode(), m.bytes[headerSize:m.questionEnd]...)
+	return m.echoQuestion(m.Header.reply(rcode))
+}
+
+// AddressReply returns a message that answers m with one record for each address.
+// Clients may remember the records for ttl, which is rounded down to whole seconds.
+func (m Message) AddressReply(addrs []netip.Addr, ttl time.Duration) []byte {
+	header := m.Header.reply(RCodeSuccess)
+	header.answerCount = uint16(len(addrs))
+	reply := m.echoQuestion(header)
+	for _, addr := range addrs {
+		data := addr.AsSlice()
+		reply = binary.BigEndian.AppendUint16(reply, pointerFlag|headerSize)
+		reply = binary.BigEndian.AppendUint16(reply, uint16(AddressType(addr)))
+		reply = binary.BigEndian.AppendUint16(reply, uint16(ClassIN))
+		reply = binary.BigEndian.AppendUint32(reply, uint32(ttl/time.Second))
+		reply = binary.BigEndian.AppendUint16(reply, uint16(len(data)))
+		reply = append(reply, data...)
+	}
+	return reply
+}
+
+// TruncatedReply returns a message without records that tells the client to ask again over TCP.
+func (m Message) TruncatedReply() []byte {
+	header := m.Header.reply(RCodeSuccess)
+	header.flags |= flagTruncated
+	return m.echoQuestion(header)
 }
 
 // Bytes returns the whole message in wire format. The caller must not change it.
@@ -102,8 +127,14 @@ func SetID(msg []byte, id uint16) {
 	binary.BigEndian.PutUint16(msg, id)
 }
 
+// echoQuestion copies the original question after header to keep its letter case, which some clients check.
+func (m Message) echoQuestion(header Header) []byte {
+	header.questionCount = 1
+	return append(header.encode(), m.bytes[headerSize:m.questionEnd]...)
+}
+
 func parseQuestion(b []byte) (question Question, size int, err error) {
-	name, size, err := parseName(b)
+	name, size, err := parseWireName(b)
 	if err != nil {
 		return Question{}, 0, err
 	}
@@ -116,35 +147,4 @@ func parseQuestion(b []byte) (question Question, size int, err error) {
 		Type:  Type(binary.BigEndian.Uint16(fields)),
 		Class: Class(binary.BigEndian.Uint16(fields[2:])),
 	}, size + 4, nil
-}
-
-// parseName reads the name at the start of b.
-// It rejects compression pointers because a question has no earlier name to point to.
-func parseName(b []byte) (name Name, size int, err error) {
-	for size < len(b) {
-		labelSize := int(b[size])
-		if labelSize > maxLabelSize {
-			return "", 0, fmt.Errorf("label starts with %#x, want a length of at most %d", labelSize, maxLabelSize)
-		}
-		size += 1 + labelSize
-		if size > maxNameSize {
-			return "", 0, fmt.Errorf("name is longer than %d bytes", maxNameSize)
-		}
-		if labelSize == 0 {
-			// Length bytes are at most 63, below any letter, so they stay as they are.
-			return Name(lowerASCII(b[:size])), size, nil
-		}
-	}
-	return "", 0, errors.New("name is cut short")
-}
-
-// lowerASCII leaves bytes outside ASCII alone, unlike bytes.ToLower, which decodes UTF-8.
-func lowerASCII(b []byte) []byte {
-	lower := bytes.Clone(b)
-	for i, c := range lower {
-		if 'A' <= c && c <= 'Z' {
-			lower[i] = c + 'a' - 'A'
-		}
-	}
-	return lower
 }

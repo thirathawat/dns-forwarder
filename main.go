@@ -1,4 +1,4 @@
-// Command dns-forwarder answers DNS queries by relaying them to an upstream server.
+// Command dns-forwarder answers DNS queries from a hosts file or by relaying them to an upstream server.
 package main
 
 import (
@@ -21,6 +21,7 @@ import (
 type config struct {
 	listen   string
 	upstream netip.AddrPort
+	hosts    string
 }
 
 func main() {
@@ -50,6 +51,7 @@ func parseConfig(args []string, output io.Writer) (config, error) {
 	flags.SetOutput(io.Discard)
 	flags.StringVar(&cfg.listen, "listen", "127.0.0.1:1053", "answer queries on this `host:port`")
 	flags.TextVar(&cfg.upstream, "upstream", netip.AddrPort{}, "relay queries to the DNS server at this `ip:port` (required)")
+	flags.StringVar(&cfg.hosts, "hosts", "", "answer for the names in this hosts `file`")
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			flags.SetOutput(output)
@@ -68,6 +70,10 @@ func parseConfig(args []string, output io.Writer) (config, error) {
 
 // run listens on UDP and TCP and serves DNS until ctx is canceled or one of them fails.
 func run(ctx context.Context, cfg config, logger *slog.Logger) error {
+	dnsResolver, err := newResolver(cfg)
+	if err != nil {
+		return err
+	}
 	conn, err := net.ListenPacket("udp", cfg.listen)
 	if err != nil {
 		return err
@@ -82,7 +88,7 @@ func run(ctx context.Context, cfg config, logger *slog.Logger) error {
 	defer listener.Close()
 	logger.Info("serve DNS", "address", addr, "upstream", cfg.upstream.String())
 
-	return serve(ctx, server.New(resolver.NewUpstream(cfg.upstream), logger), conn, listener)
+	return serve(ctx, server.New(dnsResolver, logger), conn, listener)
 }
 
 // serve runs dns on both transports until ctx is canceled or one of them fails, and then stops both.
@@ -95,4 +101,20 @@ func serve(ctx context.Context, dns *server.Server, conn net.PacketConn, listene
 	err := <-stopped
 	cancel()
 	return errors.Join(err, <-stopped)
+}
+
+func newResolver(cfg config) (resolver.Resolver, error) {
+	upstream := resolver.NewUpstream(cfg.upstream)
+	if cfg.hosts == "" {
+		return upstream, nil
+	}
+	file, err := os.ReadFile(cfg.hosts)
+	if err != nil {
+		return nil, err
+	}
+	hosts, err := resolver.NewHosts(string(file), upstream)
+	if err != nil {
+		return nil, fmt.Errorf("read %s: %w", cfg.hosts, err)
+	}
+	return hosts, nil
 }
