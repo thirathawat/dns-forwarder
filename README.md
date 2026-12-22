@@ -1,6 +1,7 @@
 # DNS forwarder
 
 [![CI][ci-badge]][ci]
+[![License: MIT][license-badge]](LICENSE)
 
 `dns-forwarder` is a small DNS server for a development machine or a home
 network. It forwards queries to a DNS server that you choose, answers from a
@@ -133,38 +134,18 @@ cached reply unless you turn cookies off with `+nocookie`.
 *   Don't set `-upstream` to the server's own address. Each query loops back to
     the server until it times out.
 
-## Develop
+## Contribute
 
-To work on the code, install [golangci-lint][golangci-lint] and clone the
-repository. CI uses the version in [`ci.yml`](.github/workflows/ci.yml).
+To report a bug or suggest a change, [open an issue][issues]. To work on the code,
+see [Contribute to DNS forwarder](CONTRIBUTING.md). To report a vulnerability,
+follow the [security policy](SECURITY.md).
 
-```sh
-git clone https://github.com/thirathawat/dns-forwarder.git
-cd dns-forwarder
-```
+## License
 
-Before you open a pull request, run the same checks as CI:
-
-```sh
-make test
-make lint
-make vuln
-```
-
-The code has the following packages:
-
-| Package | Responsibility |
-| --- | --- |
-| `main` | Reads options, connects the parts, and handles shutdown |
-| `internal/dnsmsg` | Reads and builds DNS messages, as [RFC 1035][rfc1035] defines them |
-| `internal/resolver` | Finds replies in the hosts file, the cache, or the upstream server |
-| `internal/server` | Handles UDP and TCP clients |
-
-To report a bug or suggest a change, [open an issue][issues].
+This project is available under the [MIT License](LICENSE).
 
 [ci]: https://github.com/thirathawat/dns-forwarder/actions/workflows/ci.yml
 [ci-badge]: https://github.com/thirathawat/dns-forwarder/actions/workflows/ci.yml/badge.svg?branch=main
-[golangci-lint]: https://golangci-lint.run/docs/welcome/install/
 [issues]: https://github.com/thirathawat/dns-forwarder/issues
-[rfc1035]: https://www.rfc-editor.org/rfc/rfc1035.html
+[license-badge]: https://img.shields.io/badge/license-MIT-blue.svg
 [rfc2308]: https://www.rfc-editor.org/rfc/rfc2308.html#section-5
