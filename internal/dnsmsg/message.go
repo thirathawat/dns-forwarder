@@ -39,13 +39,13 @@ type Question struct {
 	Class Class
 }
 
-// Message is a DNS message with exactly one question.
+// Message is a DNS message with exactly one question. Use [ParseMessage] to make one.
 type Message struct {
 	Header   Header
 	Question Question
 
-	// question is Question as it was sent, so replies can echo its letter case.
-	question []byte
+	bytes       []byte
+	questionEnd int
 }
 
 // ParseMessage reads the header and question of msg, and ignores what follows them.
@@ -63,9 +63,10 @@ func ParseMessage(msg []byte) (Message, error) {
 		return Message{}, fmt.Errorf("parse question: %w", err)
 	}
 	return Message{
-		Header:   header,
-		Question: question,
-		question: msg[headerSize : headerSize+size],
+		Header:      header,
+		Question:    question,
+		bytes:       msg,
+		questionEnd: headerSize + size,
 	}, nil
 }
 
@@ -73,7 +74,30 @@ func ParseMessage(msg []byte) (Message, error) {
 func (m Message) Reply(rcode RCode) []byte {
 	header := m.Header.reply(rcode)
 	header.questionCount = 1
-	return append(header.encode(), m.question...)
+	// Copying the original question echoes its letter case, which some clients check.
+	return append(header.encode(), m.bytes[headerSize:m.questionEnd]...)
+}
+
+// Bytes returns the whole message in wire format. The caller must not change it.
+func (m Message) Bytes() []byte { return m.bytes }
+
+// WithID returns a copy of m that has the given ID.
+func (m Message) WithID(id uint16) Message {
+	m.bytes = bytes.Clone(m.bytes)
+	SetID(m.bytes, id)
+	m.Header.ID = id
+	return m
+}
+
+// IsAnsweredBy reports whether msg is a response to m, with the same ID and question.
+func (m Message) IsAnsweredBy(msg []byte) bool {
+	reply, err := ParseMessage(msg)
+	return err == nil && reply.Header.IsResponse() && reply.Header.ID == m.Header.ID && reply.Question == m.Question
+}
+
+// SetID replaces the ID in msg, which must hold at least a header.
+func SetID(msg []byte, id uint16) {
+	binary.BigEndian.PutUint16(msg, id)
 }
 
 func parseQuestion(b []byte) (question Question, size int, err error) {

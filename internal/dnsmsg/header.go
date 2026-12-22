@@ -7,6 +7,9 @@ import (
 	"fmt"
 )
 
+// MaxSize is the largest DNS message, in bytes, that UDP or TCP can carry.
+const MaxSize = 65535
+
 const headerSize = 12
 
 const (

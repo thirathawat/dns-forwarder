@@ -21,6 +21,10 @@ linters:
   settings:
     errcheck:
       check-blank: true
+      # Closing a socket loses no data the program could recover, so its error has no use.
+      exclude-functions:
+        - (net.Conn).Close
+        - (net.PacketConn).Close
     errorlint:
       errorf: false
     godoclint:

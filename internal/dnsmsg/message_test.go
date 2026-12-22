@@ -146,6 +146,50 @@ func TestMessageReply(t *testing.T) {
 	}
 }
 
+func TestMessageWithID(t *testing.T) {
+	fields := "\x01\x00\x00\x01\x00\x00\x00\x00\x00\x01\x03NAS\x00\x00\x01\x00\x01"
+	opt := "\x00\x00\x29\x04\xd0\x00\x00\x00\x00\x00\x00"
+	query, err := ParseMessage([]byte("\x12\x34" + fields + opt))
+	if err != nil {
+		t.Fatalf("ParseMessage() error = %v", err)
+	}
+	got := query.WithID(0xabcd)
+	if want := "\xab\xcd" + fields + opt; string(got.Bytes()) != want || got.Header.ID != 0xabcd {
+		t.Errorf("WithID(0xabcd) = %x with header ID %#x, want %x", got.Bytes(), got.Header.ID, want)
+	}
+	if want := "\x12\x34" + fields + opt; string(query.Bytes()) != want {
+		t.Errorf("WithID changed the original to %x, want %x", query.Bytes(), want)
+	}
+}
+
+func TestMessageIsAnsweredBy(t *testing.T) {
+	query, err := ParseMessage([]byte(header + "\x03NAS\x00\x00\x01\x00\x01"))
+	if err != nil {
+		t.Fatalf("ParseMessage() error = %v", err)
+	}
+	counts := "\x00\x01\x00\x00\x00\x00\x00\x00"
+	tests := map[string]struct {
+		reply string
+		want  bool
+	}{
+		"same question":             {reply: "\x12\x34\x81\x80" + counts + "\x03NAS\x00\x00\x01\x00\x01", want: true},
+		"question in other case":    {reply: "\x12\x34\x81\x80" + counts + "\x03nas\x00\x00\x01\x00\x01", want: true},
+		"other ID":                  {reply: "\x12\x35\x81\x80" + counts + "\x03NAS\x00\x00\x01\x00\x01"},
+		"query instead of response": {reply: "\x12\x34\x01\x00" + counts + "\x03NAS\x00\x00\x01\x00\x01"},
+		"other name":                {reply: "\x12\x34\x81\x80" + counts + "\x03nat\x00\x00\x01\x00\x01"},
+		"other type":                {reply: "\x12\x34\x81\x80" + counts + "\x03NAS\x00\x00\x1c\x00\x01"},
+		"other class":               {reply: "\x12\x34\x81\x80" + counts + "\x03NAS\x00\x00\x01\x00\x03"},
+		"message that is cut short": {reply: "\x12\x34"},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			if got := query.IsAnsweredBy([]byte(tt.reply)); got != tt.want {
+				t.Errorf("IsAnsweredBy(%x) = %t, want %t", tt.reply, got, tt.want)
+			}
+		})
+	}
+}
+
 func FuzzParseMessage(f *testing.F) {
 	f.Add([]byte(header + "\x03nas\x04home\x00\x00\x01\x00\x01"))
 	f.Add([]byte(header + "\xc0\x0c\x00\x01\x00\x01"))
