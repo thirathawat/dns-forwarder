@@ -66,14 +66,33 @@ func parseConfig(args []string, output io.Writer) (config, error) {
 	return cfg, nil
 }
 
-// run serves DNS until ctx is canceled.
+// run listens on UDP and TCP and serves DNS until ctx is canceled or one of them fails.
 func run(ctx context.Context, cfg config, logger *slog.Logger) error {
 	conn, err := net.ListenPacket("udp", cfg.listen)
 	if err != nil {
 		return err
 	}
 	defer conn.Close()
+	// If cfg.listen has port 0, both transports must share the port that UDP got.
+	addr := conn.LocalAddr().String()
+	listener, err := net.Listen("tcp", addr)
+	if err != nil {
+		return err
+	}
+	defer listener.Close()
+	logger.Info("serve DNS", "address", addr, "upstream", cfg.upstream.String())
 
-	logger.Info("serve DNS", "address", conn.LocalAddr().String(), "upstream", cfg.upstream.String())
-	return server.New(resolver.NewUpstream(cfg.upstream), logger).ServeUDP(ctx, conn)
+	return serve(ctx, server.New(resolver.NewUpstream(cfg.upstream), logger), conn, listener)
+}
+
+// serve runs dns on both transports until ctx is canceled or one of them fails, and then stops both.
+func serve(ctx context.Context, dns *server.Server, conn net.PacketConn, listener net.Listener) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	stopped := make(chan error, 2)
+	go func() { stopped <- dns.ServeUDP(ctx, conn) }()
+	go func() { stopped <- dns.ServeTCP(ctx, listener) }()
+	err := <-stopped
+	cancel()
+	return errors.Join(err, <-stopped)
 }

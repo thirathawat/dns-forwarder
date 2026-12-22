@@ -5,6 +5,7 @@ import (
 	"net"
 	"net/netip"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -31,7 +32,7 @@ func TestUpstreamRelaysMessages(t *testing.T) {
 
 	ids := map[string]bool{}
 	for range 4 {
-		reply, err := upstream.Resolve(t.Context(), parseQuery(t, queryMsg))
+		reply, err := upstream.Resolve(t.Context(), parseQuery(t, queryMsg), UDP)
 		if err != nil {
 			t.Fatalf("Resolve() error = %v", err)
 		}
@@ -58,7 +59,7 @@ func TestUpstreamIgnoresMessagesThatDoNotAnswerTheQuery(t *testing.T) {
 			id + replyBody,
 		}
 	})
-	reply, err := NewUpstream(addr).Resolve(t.Context(), parseQuery(t, queryMsg))
+	reply, err := NewUpstream(addr).Resolve(t.Context(), parseQuery(t, queryMsg), UDP)
 	if err != nil {
 		t.Fatalf("Resolve() error = %v", err)
 	}
@@ -70,8 +71,30 @@ func TestUpstreamIgnoresMessagesThatDoNotAnswerTheQuery(t *testing.T) {
 func TestUpstreamStopsWaitingAtItsTimeout(t *testing.T) {
 	upstream := NewUpstream(startUpstream(t, func(string) []string { return nil }))
 	upstream.timeout = 20 * time.Millisecond
-	if _, err := upstream.Resolve(t.Context(), parseQuery(t, queryMsg)); !errors.Is(err, os.ErrDeadlineExceeded) {
+	if _, err := upstream.Resolve(t.Context(), parseQuery(t, queryMsg), UDP); !errors.Is(err, os.ErrDeadlineExceeded) {
 		t.Errorf("Resolve() error = %v, want %v", err, os.ErrDeadlineExceeded)
+	}
+}
+
+func TestUpstreamUsesTCP(t *testing.T) {
+	addr := startTCPUpstream(t, func(query string) string { return query[:2] + replyBody })
+	reply, err := NewUpstream(addr).Resolve(t.Context(), parseQuery(t, queryMsg), TCP)
+	if err != nil {
+		t.Fatalf("Resolve() error = %v", err)
+	}
+	if want := queryMsg[:2] + replyBody; string(reply) != want {
+		t.Errorf("Resolve() = %x, want %x", reply, want)
+	}
+}
+
+func TestUpstreamRejectsTCPReplyThatDoesNotAnswerTheQuery(t *testing.T) {
+	addr := startTCPUpstream(t, func(query string) string { return query })
+	reply, err := NewUpstream(addr).Resolve(t.Context(), parseQuery(t, queryMsg), TCP)
+	if err == nil {
+		t.Fatalf("Resolve() = %x, want an error", reply)
+	}
+	if !strings.Contains(err.Error(), addr.String()) {
+		t.Errorf("Resolve() error = %q, want the upstream address %s", err, addr)
 	}
 }
 
@@ -112,4 +135,35 @@ func startUpstream(t *testing.T, answer func(query string) []string) netip.AddrP
 		}
 	}()
 	return netip.MustParseAddrPort(conn.LocalAddr().String())
+}
+
+// startTCPUpstream runs a TCP server that reads one query from each connection and sends what answer returns.
+func startTCPUpstream(t *testing.T, answer func(query string) string) netip.AddrPort {
+	t.Helper()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	done := make(chan struct{})
+	t.Cleanup(func() {
+		listener.Close()
+		<-done
+	})
+	go func() {
+		defer close(done)
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			query, err := dnsmsg.ReadMessage(conn)
+			if err != nil {
+				t.Errorf("upstream read: %v", err)
+			} else if err := dnsmsg.WriteMessage(conn, []byte(answer(string(query)))); err != nil {
+				t.Errorf("upstream reply: %v", err)
+			}
+			conn.Close()
+		}
+	}()
+	return netip.MustParseAddrPort(listener.Addr().String())
 }

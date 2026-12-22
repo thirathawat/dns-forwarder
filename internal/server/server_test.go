@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/thirathawat/dns-forwarder/internal/dnsmsg"
+	"github.com/thirathawat/dns-forwarder/internal/resolver"
 )
 
 const (
@@ -17,19 +18,22 @@ const (
 	noCounts = "\x00\x00\x00\x00\x00\x00\x00\x00"
 )
 
-type resolverFunc func(ctx context.Context, query dnsmsg.Message) ([]byte, error)
+type resolverFunc func(ctx context.Context, query dnsmsg.Message, transport resolver.Transport) ([]byte, error)
 
-func (f resolverFunc) Resolve(ctx context.Context, query dnsmsg.Message) ([]byte, error) {
-	return f(ctx, query)
+func (f resolverFunc) Resolve(ctx context.Context, query dnsmsg.Message, transport resolver.Transport) ([]byte, error) {
+	return f(ctx, query, transport)
 }
 
 // echo answers with the query's own bytes, which no built-in reply equals.
-func echo(_ context.Context, query dnsmsg.Message) ([]byte, error) {
+func echo(_ context.Context, query dnsmsg.Message, _ resolver.Transport) ([]byte, error) {
 	return query.Bytes(), nil
 }
 
 func TestServeUDPReplies(t *testing.T) {
-	failing := func(context.Context, dnsmsg.Message) ([]byte, error) { return nil, errors.New("unreachable") }
+	failing := func(context.Context, dnsmsg.Message, resolver.Transport) ([]byte, error) {
+		return nil, errors.New("unreachable")
+	}
+	const transfer = "\x00\x01\x00\x00\x00\x01\x00\x00\x00\x00\x00\x00\x03nas\x00\x00\xfb\x00\x01"
 	tests := map[string]struct {
 		resolve resolverFunc
 		query   string
@@ -38,6 +42,8 @@ func TestServeUDPReplies(t *testing.T) {
 		"resolved":           {resolve: echo, query: "\x00\x01" + fields, want: "\x00\x01" + fields},
 		"resolver fails":     {resolve: failing, query: "\x00\x01" + fields, want: "\x00\x01\x81\x82\x00\x01\x00\x00\x00\x00\x00\x00" + question},
 		"malformed question": {resolve: echo, query: "\x00\x01\x01\x00" + noCounts, want: "\x00\x01\x81\x81" + noCounts},
+		// A UDP reply is always one message, so the upstream server can decide.
+		"zone transfer":      {resolve: echo, query: transfer, want: transfer},
 		"unsupported opcode": {resolve: echo, query: "\x00\x01\x28" + fields[1:], want: "\x00\x01\xa8\x84" + noCounts},
 	}
 	for name, tt := range tests {
@@ -51,12 +57,23 @@ func TestServeUDPReplies(t *testing.T) {
 	}
 }
 
+func TestServeUDPTellsResolverItsTransport(t *testing.T) {
+	client, _ := startUDP(t, func(ctx context.Context, query dnsmsg.Message, transport resolver.Transport) ([]byte, error) {
+		if transport != resolver.UDP {
+			t.Errorf("transport = %q, want %q", transport, resolver.UDP)
+		}
+		return echo(ctx, query, transport)
+	})
+	send(t, client, "\x00\x01"+fields)
+	receive(t, client)
+}
+
 func TestServeUDPDropsMessagesThatAreNotQueries(t *testing.T) {
-	client, _ := startUDP(t, func(ctx context.Context, query dnsmsg.Message) ([]byte, error) {
+	client, _ := startUDP(t, func(ctx context.Context, query dnsmsg.Message, transport resolver.Transport) ([]byte, error) {
 		if query.Header.IsResponse() {
 			t.Errorf("resolved the response %x", query.Bytes())
 		}
-		return echo(ctx, query)
+		return echo(ctx, query, transport)
 	})
 	send(t, client, "short")
 	send(t, client, "\x00\x01\x81"+fields[1:])
@@ -71,11 +88,11 @@ func TestServeUDPDropsMessagesThatAreNotQueries(t *testing.T) {
 
 func TestServeUDPAnswersWhileAnotherQueryWaits(t *testing.T) {
 	release := make(chan struct{})
-	client, _ := startUDP(t, func(ctx context.Context, query dnsmsg.Message) ([]byte, error) {
+	client, _ := startUDP(t, func(ctx context.Context, query dnsmsg.Message, transport resolver.Transport) ([]byte, error) {
 		if query.Header.ID == 1 {
 			<-release
 		}
-		return echo(ctx, query)
+		return echo(ctx, query, transport)
 	})
 	slow, fast := "\x00\x01"+fields, "\x00\x02"+fields
 	send(t, client, slow)
@@ -91,13 +108,13 @@ func TestServeUDPAnswersWhileAnotherQueryWaits(t *testing.T) {
 
 func TestServeUDPFinishesPendingQueriesOnShutdown(t *testing.T) {
 	started, release := make(chan struct{}), make(chan struct{})
-	client, shutdown := startUDP(t, func(ctx context.Context, query dnsmsg.Message) ([]byte, error) {
+	client, shutdown := startUDP(t, func(ctx context.Context, query dnsmsg.Message, transport resolver.Transport) ([]byte, error) {
 		close(started)
 		<-release
 		if err := ctx.Err(); err != nil {
 			t.Errorf("resolver context error = %v, want nil during shutdown", err)
 		}
-		return echo(ctx, query)
+		return echo(ctx, query, transport)
 	})
 	query := "\x00\x01" + fields
 	send(t, client, query)

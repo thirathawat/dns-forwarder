@@ -20,10 +20,12 @@ type Name string
 // Type is the type of a resource record.
 type Type uint16
 
-// Record types from section 3.2.2 and RFC 3596.
+// Record types from sections 3.2.2 and 3.2.3, RFC 1995 and RFC 3596.
 const (
 	TypeA    Type = 1
 	TypeAAAA Type = 28
+	TypeIXFR Type = 251
+	TypeAXFR Type = 252
 )
 
 // Class is the class of a resource record.
