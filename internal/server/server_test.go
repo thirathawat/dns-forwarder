@@ -5,6 +5,9 @@ import (
 	"errors"
 	"log/slog"
 	"net"
+	"net/netip"
+	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -66,6 +69,18 @@ func TestServeUDPTellsResolverItsTransport(t *testing.T) {
 	})
 	send(t, client, "\x00\x01"+fields)
 	receive(t, client)
+}
+
+func TestServeUDPSendsLargestReply(t *testing.T) {
+	// An IPv4 packet has room for 65,507 bytes after its IP and UDP headers.
+	want := strings.Repeat("a", 65507)
+	client, _ := startUDP(t, func(context.Context, dnsmsg.Message, resolver.Transport) ([]byte, error) {
+		return []byte(want), nil
+	})
+	send(t, client, "\x00\x01"+fields)
+	if got := receive(t, client); got != want {
+		t.Errorf("reply has %d bytes, want %d", len(got), len(want))
+	}
 }
 
 func TestServeUDPDropsMessagesThatAreNotQueries(t *testing.T) {
@@ -134,16 +149,18 @@ func TestServeUDPFinishesPendingQueriesOnShutdown(t *testing.T) {
 	}
 }
 
-func TestServeUDPReportsBrokenConnection(t *testing.T) {
-	conn, err := net.ListenPacket("udp", "127.0.0.1:0")
+func TestServeUDPReportsReadError(t *testing.T) {
+	conn, err := net.ListenUDP("udp", net.UDPAddrFromAddrPort(netip.MustParseAddrPort("127.0.0.1:0")))
 	if err != nil {
 		t.Fatalf("listen: %v", err)
 	}
-	if err := conn.Close(); err != nil {
-		t.Fatalf("close: %v", err)
+	defer conn.Close()
+	if err := conn.SetReadDeadline(time.Now()); err != nil {
+		t.Fatalf("set deadline: %v", err)
 	}
-	if err := New(resolverFunc(echo), slog.New(slog.DiscardHandler)).ServeUDP(t.Context(), conn); err == nil {
-		t.Error("ServeUDP(closed connection) error = nil, want an error")
+	err = New(resolverFunc(echo), slog.New(slog.DiscardHandler)).ServeUDP(t.Context(), conn)
+	if !errors.Is(err, os.ErrDeadlineExceeded) {
+		t.Errorf("ServeUDP() error = %v, want %v", err, os.ErrDeadlineExceeded)
 	}
 }
 
@@ -151,7 +168,7 @@ func TestServeUDPReportsBrokenConnection(t *testing.T) {
 // The shutdown function cancels the server's context and returns the channel that gets ServeUDP's result.
 func startUDP(t *testing.T, resolve resolverFunc) (client net.Conn, shutdown func() <-chan error) {
 	t.Helper()
-	conn, err := net.ListenPacket("udp", "127.0.0.1:0")
+	conn, err := net.ListenUDP("udp", net.UDPAddrFromAddrPort(netip.MustParseAddrPort("127.0.0.1:0")))
 	if err != nil {
 		t.Fatalf("listen: %v", err)
 	}

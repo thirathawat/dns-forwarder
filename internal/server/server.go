@@ -15,6 +15,10 @@ import (
 )
 
 const (
+	// udpWriteBuffer has room for replies of any size. The macOS default rejects those over 9,216 bytes.
+	// It is above the stock Linux default, so it does not make that buffer smaller.
+	udpWriteBuffer = 256 << 10
+
 	// tcpTimeout limits the wait for a client to send a whole query or accept a whole reply.
 	tcpTimeout = 10 * time.Second
 
@@ -35,7 +39,10 @@ func New(r resolver.Resolver, logger *slog.Logger) *Server {
 // ServeUDP answers the queries that arrive on conn, each in its own goroutine.
 // When ctx is canceled, it stops reading, finishes the pending queries and returns nil.
 // It leaves conn open.
-func (s *Server) ServeUDP(ctx context.Context, conn net.PacketConn) error {
+func (s *Server) ServeUDP(ctx context.Context, conn *net.UDPConn) error {
+	if err := conn.SetWriteBuffer(udpWriteBuffer); err != nil {
+		return err
+	}
 	stop := context.AfterFunc(ctx, func() { s.stopReading(conn) })
 	defer stop()
 	var pending sync.WaitGroup

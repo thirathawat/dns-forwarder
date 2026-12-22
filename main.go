@@ -91,11 +91,11 @@ func run(ctx context.Context, cfg config, logger *slog.Logger) error {
 	defer listener.Close()
 	logger.Info("serve DNS", "address", addr, "upstream", cfg.upstream.String())
 
-	return serve(ctx, server.New(dnsResolver, logger), conn, listener)
+	return serve(ctx, server.New(dnsResolver, logger), conn.(*net.UDPConn), listener)
 }
 
 // serve runs dns on both transports until ctx is canceled or one of them fails, and then stops both.
-func serve(ctx context.Context, dns *server.Server, conn net.PacketConn, listener net.Listener) error {
+func serve(ctx context.Context, dns *server.Server, conn *net.UDPConn, listener net.Listener) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	stopped := make(chan error, 2)

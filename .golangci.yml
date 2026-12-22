@@ -26,6 +26,7 @@ linters:
         - (net.Conn).Close
         - (net.Listener).Close
         - (net.PacketConn).Close
+        - (*net.conn).Close
     errorlint:
       errorf: false
     godoclint:

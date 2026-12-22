@@ -130,7 +130,6 @@ cached reply unless you turn cookies off with `+nocookie`.
 *   The server doesn't validate DNSSEC signatures. It passes DNSSEC records and flags
     through to the client.
 *   Queries to the upstream server aren't encrypted.
-*   On macOS, the server can't send UDP replies that are larger than 9,216 bytes.
 *   Don't set `-upstream` to the server's own address. Each query loops back to
     the server until it times out.
 

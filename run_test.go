@@ -138,6 +138,24 @@ func TestRunCachesReplies(t *testing.T) {
 	}
 }
 
+func TestRunPrefersIPv4ForUnspecifiedAddress(t *testing.T) {
+	conn, err := net.ListenPacket("udp", "[::]:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	defer conn.Close()
+	_, port, err := net.SplitHostPort(conn.LocalAddr().String())
+	if err != nil {
+		t.Fatalf("split address: %v", err)
+	}
+	cfg := config{listen: "[::]:" + port, upstream: netip.MustParseAddrPort("127.0.0.1:1")}
+	// The port is taken, so the error names the address that run chose. A host without IPv6 needs the IPv4 one.
+	want := "listen udp 0.0.0.0:" + port + ": bind: address already in use"
+	if err := run(t.Context(), cfg, slog.New(slog.DiscardHandler)); err == nil || err.Error() != want {
+		t.Errorf("run() error = %v, want %s", err, want)
+	}
+}
+
 func TestRunReportsUnreadableHostsFile(t *testing.T) {
 	cfg := config{
 		listen:   "127.0.0.1:0",
@@ -166,7 +184,7 @@ func TestRunReportsInvalidHostsFile(t *testing.T) {
 func TestServeStopsBothTransportsWhenOneFails(t *testing.T) {
 	for _, failing := range []string{"udp", "tcp"} {
 		t.Run(failing, func(t *testing.T) {
-			conn, err := net.ListenPacket("udp", "127.0.0.1:0")
+			conn, err := net.ListenUDP("udp", net.UDPAddrFromAddrPort(netip.MustParseAddrPort("127.0.0.1:0")))
 			if err != nil {
 				t.Fatalf("listen: %v", err)
 			}
