@@ -44,10 +44,12 @@ const (
 
 // Header is the fixed-size start of a DNS message, defined in section 4.1.1.
 type Header struct {
-	ID            uint16
-	flags         uint16
-	questionCount uint16
-	answerCount   uint16
+	ID              uint16
+	flags           uint16
+	questionCount   uint16
+	answerCount     uint16
+	authorityCount  uint16
+	additionalCount uint16
 }
 
 // ParseHeader reads the header of msg.
@@ -56,10 +58,12 @@ func ParseHeader(msg []byte) (Header, error) {
 		return Header{}, fmt.Errorf("message has %d bytes, fewer than a %d-byte header", len(msg), headerSize)
 	}
 	return Header{
-		ID:            binary.BigEndian.Uint16(msg),
-		flags:         binary.BigEndian.Uint16(msg[2:]),
-		questionCount: binary.BigEndian.Uint16(msg[4:]),
-		answerCount:   binary.BigEndian.Uint16(msg[6:]),
+		ID:              binary.BigEndian.Uint16(msg),
+		flags:           binary.BigEndian.Uint16(msg[2:]),
+		questionCount:   binary.BigEndian.Uint16(msg[4:]),
+		answerCount:     binary.BigEndian.Uint16(msg[6:]),
+		authorityCount:  binary.BigEndian.Uint16(msg[8:]),
+		additionalCount: binary.BigEndian.Uint16(msg[10:]),
 	}, nil
 }
 
@@ -95,5 +99,7 @@ func (h Header) encode() []byte {
 	binary.BigEndian.PutUint16(msg[2:], h.flags)
 	binary.BigEndian.PutUint16(msg[4:], h.questionCount)
 	binary.BigEndian.PutUint16(msg[6:], h.answerCount)
+	binary.BigEndian.PutUint16(msg[8:], h.authorityCount)
+	binary.BigEndian.PutUint16(msg[10:], h.additionalCount)
 	return msg
 }

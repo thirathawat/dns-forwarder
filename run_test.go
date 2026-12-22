@@ -83,6 +83,61 @@ func TestRunAnswersFromHostsFile(t *testing.T) {
 	}
 }
 
+func TestRunCachesReplies(t *testing.T) {
+	upstream, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	done := make(chan struct{})
+	addr, shutdown := startRun(t, config{
+		listen:   "127.0.0.1:0",
+		upstream: netip.MustParseAddrPort(upstream.LocalAddr().String()),
+	})
+
+	const (
+		question = "\x03nas\x00\x00\x01\x00\x01"
+		query    = "\x01\x00\x00\x01\x00\x00\x00\x00\x00\x00" + question
+		reply    = "\x81\x80\x00\x01\x00\x01\x00\x00\x00\x00" + question +
+			"\xc0\x0c\x00\x01\x00\x01\x00\x00\x0e\x10\x00\x04\xc0\xa8\x01\x0a"
+	)
+	// The upstream server answers once, so a second reply can only come from the cache.
+	go func() {
+		defer close(done)
+		buf := make([]byte, 512)
+		_, client, err := upstream.ReadFrom(buf)
+		if err != nil {
+			t.Errorf("upstream read: %v", err)
+			return
+		}
+		if _, err := upstream.WriteTo([]byte(string(buf[:2])+reply), client); err != nil {
+			t.Errorf("upstream reply: %v", err)
+		}
+	}()
+	defer func() {
+		upstream.Close()
+		<-done
+	}()
+	conn := dial(t, "udp", addr)
+	for _, id := range []string{"\x00\x01", "\x00\x02"} {
+		if _, err := conn.Write([]byte(id + query)); err != nil {
+			t.Fatalf("send: %v", err)
+		}
+		buf := make([]byte, 512)
+		n, err := conn.Read(buf)
+		if err != nil {
+			t.Fatalf("receive: %v", err)
+		}
+		// The TTL can drop between the replies, so compare only the parts around it.
+		got, want := string(buf[:n]), id+reply
+		if len(got) != len(want) || got[:len(got)-10] != want[:len(want)-10] || got[len(got)-6:] != want[len(want)-6:] {
+			t.Errorf("reply = %x, want %x with any TTL", got, want)
+		}
+	}
+	if err := shutdown(); err != nil {
+		t.Errorf("run() error = %v, want nil", err)
+	}
+}
+
 func TestRunReportsUnreadableHostsFile(t *testing.T) {
 	cfg := config{
 		listen:   "127.0.0.1:0",

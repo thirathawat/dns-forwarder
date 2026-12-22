@@ -58,6 +58,26 @@ func parseWireName(b []byte) (name Name, size int, err error) {
 	return "", 0, errors.New("name is cut short")
 }
 
+// compressedNameSize returns the size of the name at the start of b, which can end in a compression pointer.
+func compressedNameSize(b []byte) (int, error) {
+	for size := 0; size < len(b); {
+		labelSize := int(b[size])
+		switch {
+		case labelSize == 0:
+			return size + 1, nil
+		case labelSize >= pointerFlag>>8:
+			if size+2 > len(b) {
+				return 0, errors.New("compression pointer is cut short")
+			}
+			return size + 2, nil
+		case labelSize > maxLabelSize:
+			return 0, fmt.Errorf("label starts with %#x, want a length or a pointer", labelSize)
+		}
+		size += 1 + labelSize
+	}
+	return 0, errors.New("name is cut short")
+}
+
 // lowerASCII leaves bytes outside ASCII alone, unlike bytes.ToLower, which decodes UTF-8.
 func lowerASCII(b []byte) []byte {
 	lower := bytes.Clone(b)

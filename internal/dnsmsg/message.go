@@ -15,12 +15,16 @@ const pointerFlag = 0xc000
 // Type is the type of a resource record.
 type Type uint16
 
-// Record types from sections 3.2.2 and 3.2.3, RFC 1995 and RFC 3596.
+// Record types from sections 3.2.2 and 3.2.3, RFC 1995, RFC 3596 and RFC 6891.
 const (
 	TypeA    Type = 1
 	TypeAAAA Type = 28
 	TypeIXFR Type = 251
 	TypeAXFR Type = 252
+
+	typeSOA Type = 6
+	typeOPT Type = 41
+	typeANY Type = 255
 )
 
 // AddressType returns the type of record that holds addr.

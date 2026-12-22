@@ -18,6 +18,9 @@ import (
 	"github.com/thirathawat/dns-forwarder/internal/server"
 )
 
+// cacheCapacity is the number of replies to remember.
+const cacheCapacity = 10_000
+
 type config struct {
 	listen   string
 	upstream netip.AddrPort
@@ -104,15 +107,15 @@ func serve(ctx context.Context, dns *server.Server, conn net.PacketConn, listene
 }
 
 func newResolver(cfg config) (resolver.Resolver, error) {
-	upstream := resolver.NewUpstream(cfg.upstream)
+	cache := resolver.NewCache(resolver.NewUpstream(cfg.upstream), cacheCapacity)
 	if cfg.hosts == "" {
-		return upstream, nil
+		return cache, nil
 	}
 	file, err := os.ReadFile(cfg.hosts)
 	if err != nil {
 		return nil, err
 	}
-	hosts, err := resolver.NewHosts(string(file), upstream)
+	hosts, err := resolver.NewHosts(string(file), cache)
 	if err != nil {
 		return nil, fmt.Errorf("read %s: %w", cfg.hosts, err)
 	}

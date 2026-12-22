@@ -2,6 +2,7 @@
 package resolver
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/binary"
@@ -29,6 +30,7 @@ const (
 // Resolver finds the reply to a query. Implementations are safe for concurrent use.
 type Resolver interface {
 	// Resolve returns a complete DNS message that answers query and carries its ID.
+	// The caller must not change it, because a cache can hold the same bytes.
 	// Transport is the one the client used, which limits how large the reply can be.
 	Resolve(ctx context.Context, query dnsmsg.Message, transport Transport) ([]byte, error)
 }
@@ -84,7 +86,8 @@ func exchangeUDP(conn net.Conn, query dnsmsg.Message) ([]byte, error) {
 			return nil, err
 		}
 		if query.IsAnsweredBy(buf[:n]) {
-			return buf[:n], nil
+			// A cache can keep the reply for long, so let go of the large buffer.
+			return bytes.Clone(buf[:n]), nil
 		}
 	}
 }
